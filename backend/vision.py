@@ -6,8 +6,13 @@ import numpy as np
 import base64
 import time
 import os
+import sys
+
+from head_pose import estimate_head_pose
 
 class VisionEngine:
+    mode = "camera"
+
     def __init__(self):
         self.detector = None
         self.cap = None
@@ -15,10 +20,15 @@ class VisionEngine:
         
         # Robust Path Resolution for Model File
         current_dir = os.path.dirname(os.path.abspath(__file__))
-        model_path = os.path.join(current_dir, 'face_landmarker.task')
+        model_path = os.environ.get(
+            'FACE_MODEL_PATH', os.path.join(current_dir, 'face_landmarker.task')
+        )
         
         if not os.path.exists(model_path):
-            self.error_message = f"MODEL ERROR: '{model_path}' not found."
+            self.error_message = (
+                f"MODEL ERROR: '{model_path}' not found. "
+                "Run `python download_model.py` in the backend folder."
+            )
             print(self.error_message)
         else:
             try:
@@ -35,13 +45,18 @@ class VisionEngine:
                 print(self.error_message)
 
         # Robust Camera Initialization (TRY 0, 1, 2)
-        for index in [0, 1, 2]:
+        preferred = os.environ.get('CAMERA_INDEX')
+        candidates = [int(preferred)] if preferred is not None else [0, 1, 2]
+        for index in candidates:
             try:
                 print(f"Attempting to open camera index {index}...")
-                # Try with CAP_DSHOW on Windows for faster/more reliable access
-                self.cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
+                # DirectShow is faster and more reliable on Windows; use defaults elsewhere
+                if sys.platform.startswith('win'):
+                    self.cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
+                else:
+                    self.cap = cv2.VideoCapture(index)
                 if not self.cap.isOpened():
-                    self.cap = cv2.VideoCapture(index) # Fallback to default
+                    self.cap = cv2.VideoCapture(index)  # Fallback to default
                 
                 if self.cap.isOpened():
                     self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
@@ -63,7 +78,7 @@ class VisionEngine:
                 self.cap = None
 
         if self.cap is None or not self.cap.isOpened():
-            cam_err = "CAMERA ERROR: Could not access any camera devices (0, 1, or 2)."
+            cam_err = f"CAMERA ERROR: Could not access any camera device {candidates}."
             self.error_message = cam_err if not self.error_message else f"{self.error_message} | {cam_err}"
             print(cam_err)
         
@@ -117,8 +132,11 @@ class VisionEngine:
                             self.last_points = points
                         
                         telemetry["mesh_points"] = self.last_points
+                        pose = estimate_head_pose(self.last_points, w, h)
+                        if pose:
+                            telemetry["head_pose"] = pose
                         
-                        # Metrics simulation
+                        # SIMULATED metrics: these are random/synthetic demo values, not measurements.
                         self.base_bpm += np.random.normal(0, 0.3)
                         self.base_bpm = max(60, min(110, self.base_bpm)) 
                         telemetry["heart_rate"] = float(round(self.base_bpm, 1))
@@ -174,11 +192,14 @@ class VisionEngine:
             telemetry["system_error"] = f"ENCODING ERROR: {e}"
             jpg_as_text = None
         
-        telemetry["fps"] = round(1 / (time.time() - start_time)) if (time.time() - start_time) > 0 else 0
+        elapsed = time.time() - start_time
+        telemetry["fps"] = round(1 / elapsed) if elapsed > 0 else 0
         return jpg_as_text, telemetry
 
     def _get_empty_telemetry(self):
         return {
+            "mode": "camera",
+            "simulated": ["heart_rate", "emotions", "threat_score"],
             "fps": 0, "faces_detected": 0, "threat_score": 0, "heart_rate": 0,
             "emotions": {"stress": 0.0, "focus": 0.0, "anxiety": 0.0},
             "mesh_points": [], "head_pose": {"pitch": 0, "yaw": 0, "roll": 0},

@@ -1,104 +1,24 @@
-import { useEffect, useState, useRef } from 'react';
 import { motion } from 'framer-motion';
-import { Activity, AlertTriangle, Crosshair, Eye, Heart, ActivitySquare, ShieldAlert } from 'lucide-react';
+import { Activity, AlertTriangle, Compass, Crosshair, Eye, Heart, ActivitySquare, ShieldAlert } from 'lucide-react';
 import { LineChart, Line, YAxis, ResponsiveContainer, AreaChart, Area } from 'recharts';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
+import { FaceMeshOverlay } from './components/FaceMeshOverlay';
+import { LiveBadge, SimulatedBadge } from './components/Badge';
+import { WS_URL, useTelemetryStream } from './hooks/useTelemetryStream';
+import type { Telemetry } from './types';
 
-// --- Types ---
-type Telemetry = {
-  fps: number;
-  faces_detected: number;
-  threat_score: number;
-  heart_rate: number;
-  emotions: { stress: number; focus: number; anxiety: number };
-  head_pose: { pitch: number; yaw: number; roll: number };
-  mesh_points: { x: number; y: number; z: number }[];
-  system_error: string | null;
-};
-
-type HeartRateDataPoint = { time: string; bpm: number };
-type ThreatDataPoint = { time: string; score: number };
-
-// --- Subcomponents ---
-
-const FaceMeshOverlay = ({ points }: { points: Telemetry['mesh_points'] }) => {
-  if (!points || points.length === 0) return null;
-  
-  const positions = points.map(p => [(p.x - 0.5) * 4, -(p.y - 0.5) * 4, -p.z * 10] as [number, number, number]);
-
-  return (
-    <group>
-      {positions.map((pos, i) => (
-        <mesh key={i} position={pos}>
-          <boxGeometry args={[0.015, 0.015, 0.015]} />
-          <meshBasicMaterial color={i === 1 ? "#3b82f6" : "#e4e4e7"} transparent opacity={0.6} />
-        </mesh>
-      ))}
-      <gridHelper args={[10, 10, '#3f3f46', '#27272a']} rotation={[Math.PI / 2, 0, 0]} />
-    </group>
-  );
-};
-
-// --- Main App ---
+const backendHost = (() => {
+  try {
+    return new URL(WS_URL).host;
+  } catch {
+    return WS_URL;
+  }
+})();
 
 export default function App() {
-  const [telemetry, setTelemetry] = useState<Telemetry | null>(null);
-  const [imageSrc, setImageSrc] = useState<string | null>(null);
-  const [hrHistory, setHrHistory] = useState<HeartRateDataPoint[]>([]);
-  const [threatHistory, setThreatHistory] = useState<ThreatDataPoint[]>([]);
-  const [connStatus, setConnStatus] = useState<'DISCONNECTED' | 'CONNECTING' | 'CONNECTED'>('DISCONNECTED');
-  
-  const ws = useRef<WebSocket | null>(null);
-
-  const connectWS = () => {
-    setConnStatus('CONNECTING');
-    ws.current = new WebSocket('ws://127.0.0.1:8000/ws/video');
-    
-    ws.current.onopen = () => {
-      setConnStatus('CONNECTED');
-    }
-    
-    ws.current.onclose = () => {
-      setConnStatus('DISCONNECTED');
-      // Auto-reconnect after 3 seconds
-      setTimeout(connectWS, 3000);
-    };
-    
-    ws.current.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      if (data.image) {
-        setImageSrc(`data:image/jpeg;base64,${data.image}`);
-      } else {
-        setImageSrc(null);
-      }
-      
-      if (data.telemetry) {
-        setTelemetry(data.telemetry);
-        const now = new Date().toLocaleTimeString().split(' ')[0];
-        
-        // Update history only if we have active detection or just for telemetry tracking
-        setHrHistory(prev => {
-          const val = data.telemetry.heart_rate || (prev.length > 0 ? prev[prev.length-1].bpm : 60);
-          const newHistory = [...prev, { time: now, bpm: val }];
-          return newHistory.length > 50 ? newHistory.slice(1) : newHistory;
-        });
-
-        setThreatHistory(prev => {
-          const val = data.telemetry.threat_score || 0;
-          const newHistory = [...prev, { time: now, score: val }];
-          return newHistory.length > 50 ? newHistory.slice(1) : newHistory;
-        });
-      }
-    };
-  };
-
-  useEffect(() => {
-    connectWS();
-    return () => {
-      ws.current?.close();
-    };
-  }, []);
+  const { telemetry, imageSrc, hrHistory, threatHistory, status: connStatus } = useTelemetryStream();
+  const isDemo = telemetry?.mode === 'demo';
 
   const getThreatColor = (score: number) => {
     if (score > 12) return 'text-brand-rose';
@@ -122,7 +42,7 @@ export default function App() {
         </div>
         <div className="flex items-center gap-8 bg-brand-dark px-6 py-3 rounded-xl border border-brand-border">
           <div className="text-right">
-            <p className="text-xs text-brand-muted uppercase font-semibold">Backend Port: 8000</p>
+            <p className="text-xs text-brand-muted uppercase font-semibold">Backend: {backendHost}</p>
             <div className="flex items-center justify-end gap-2 mt-1">
               <div className={`w-2 h-2 rounded-full ${connStatus === 'CONNECTED' ? 'bg-brand-emerald animate-pulse' : connStatus === 'CONNECTING' ? 'bg-amber-400 animate-bounce' : 'bg-brand-rose'}`} />
               <p className={`font-semibold text-sm ${connStatus === 'CONNECTED' ? 'text-brand-emerald' : connStatus === 'CONNECTING' ? 'text-amber-400' : 'text-brand-rose'}`}>
@@ -139,16 +59,17 @@ export default function App() {
       </header>
 
       {/* Main Grid */}
-      <main className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+      <main className="grid grid-cols-1 lg:grid-cols-4 gap-6 lg:h-[calc(100vh-12rem)] lg:min-h-[830px]">
         
         {/* Left Column: Metrics */}
-        <aside className="col-span-1 flex flex-col gap-6">
+        <aside className="col-span-1 flex flex-col gap-6 min-h-0">
           <div className="bg-brand-card border border-brand-border rounded-2xl p-6 shadow-md transition-all">
             <div className="flex items-center gap-3 mb-6">
               <div className="p-2 bg-brand-rose/10 rounded-lg">
                 <Heart className="text-brand-rose" size={20} />
               </div>
-              <h2 className="text-base font-semibold text-white">rPPG Vital Signs</h2>
+              <h2 className="text-base font-semibold text-white">Vital Signs</h2>
+              <SimulatedBadge />
             </div>
             <div className="flex items-baseline gap-2 mb-6">
               <span className="text-5xl font-bold text-white tracking-tight">{telemetry?.heart_rate ? telemetry.heart_rate.toFixed(1) : '--'}</span>
@@ -157,6 +78,7 @@ export default function App() {
             <div className="h-32 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={hrHistory}>
+                  <YAxis domain={['dataMin - 4', 'dataMax + 4']} hide />
                   <defs>
                     <linearGradient id="colorBpm" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.3}/>
@@ -169,12 +91,34 @@ export default function App() {
             </div>
           </div>
 
+          <div className="bg-brand-card border border-brand-border rounded-2xl p-6 shadow-md">
+            <div className="flex items-center gap-3 mb-6">
+              <div className="p-2 bg-brand-blue/10 rounded-lg">
+                <Compass className="text-brand-blue" size={20} />
+              </div>
+              <h2 className="text-base font-semibold text-white">Head Pose</h2>
+              {isDemo ? <SimulatedBadge /> : <LiveBadge />}
+            </div>
+            <div className="grid grid-cols-3 gap-3 text-center">
+              {(['pitch', 'yaw', 'roll'] as const).map((axis) => (
+                <div key={axis} className="bg-brand-dark rounded-xl py-3 border border-brand-border">
+                  <p className="text-2xl font-bold text-white font-mono">
+                    {telemetry && telemetry.faces_detected > 0 ? telemetry.head_pose[axis].toFixed(1) : '--'}
+                    <span className="text-xs text-brand-muted">°</span>
+                  </p>
+                  <p className="text-[10px] text-brand-muted uppercase tracking-widest mt-1">{axis}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+
           <div className="bg-brand-card border border-brand-border rounded-2xl p-6 shadow-md flex-1">
             <div className="flex items-center gap-3 mb-6">
               <div className="p-2 bg-brand-teal/10 rounded-lg">
                 <Eye className="text-brand-teal" size={20} />
               </div>
               <h2 className="text-base font-semibold text-white">Micro-Expressions</h2>
+              <SimulatedBadge />
             </div>
             
             <div className="space-y-6">
@@ -202,8 +146,8 @@ export default function App() {
         </aside>
 
         {/* Center Canvas: Holographic & Camera Feed */}
-        <section className="col-span-1 lg:col-span-2 flex flex-col gap-6">
-          <div className="relative bg-brand-dark border border-brand-border rounded-2xl overflow-hidden shadow-lg flex-1 min-h-[500px]">
+        <section className="col-span-1 lg:col-span-2 flex flex-col gap-6 min-h-0">
+          <div className="relative bg-brand-dark border border-brand-border rounded-2xl overflow-hidden shadow-lg flex-1 min-h-[420px]">
             {/* Camera Feed */}
             <div className="absolute inset-0 z-0 bg-brand-card">
               {imageSrc ? (
@@ -230,7 +174,7 @@ export default function App() {
                   ) : (
                     <div className="flex flex-col items-center gap-4">
                       <div className="w-12 h-12 rounded-full border-2 border-brand-muted/20 border-t-brand-muted animate-spin" />
-                      <p className="text-sm font-medium tracking-widest uppercase">Connecting to Localhost:8000...</p>
+                      <p className="text-sm font-medium tracking-widest uppercase">Connecting to {backendHost}...</p>
                     </div>
                   )}
                 </div>
@@ -248,7 +192,7 @@ export default function App() {
 
             <div className="absolute inset-0 z-20 pointer-events-none flex items-center justify-center">
                <Crosshair className="text-white opacity-10 w-1/3 h-1/3" strokeWidth={1} />
-               {telemetry?.faces_detected && telemetry.faces_detected > 0 && (
+               {(telemetry?.faces_detected ?? 0) > 0 && (
                  <motion.div 
                    initial={{ opacity: 0, scale: 0.9 }}
                    animate={{ opacity: 1, scale: 1 }}
@@ -259,11 +203,11 @@ export default function App() {
 
             <div className="absolute top-4 left-4 z-20 flex gap-2">
               <span className="bg-brand-dark/80 backdrop-blur text-brand-text text-[10px] font-bold px-3 py-1.5 rounded-lg border border-brand-border/50 uppercase tracking-widest">
-                Optic Cam 01
+                {isDemo ? 'Simulated Feed' : 'Optic Cam 01'}
               </span>
               {connStatus === 'CONNECTED' && (
                 <span className={`backdrop-blur text-[10px] font-bold px-3 py-1.5 rounded-lg border uppercase tracking-widest ${telemetry?.system_error ? 'bg-brand-rose/20 text-brand-rose border-brand-rose/30' : 'bg-brand-emerald/20 text-brand-emerald border-brand-emerald/30'}`}>
-                  {telemetry?.system_error ? 'Hardware Error' : 'AI Active'}
+                  {telemetry?.system_error ? 'Hardware Error' : isDemo ? 'Demo Mode' : 'AI Active'}
                 </span>
               )}
             </div>
@@ -271,13 +215,14 @@ export default function App() {
         </section>
 
         {/* Right Column: Threat & Logs */}
-        <aside className="col-span-1 flex flex-col gap-6">
+        <aside className="col-span-1 flex flex-col gap-6 min-h-0">
           <div className="bg-brand-card border border-brand-border rounded-2xl p-6 shadow-md transition-all">
             <div className="flex items-center gap-3 mb-6">
               <div className="p-2 bg-amber-500/10 rounded-lg">
                 <AlertTriangle className="text-amber-500" size={20} />
               </div>
               <h2 className="text-base font-semibold text-white">Anomaly Assessment</h2>
+              <SimulatedBadge />
             </div>
             <div className="text-center mb-8">
               <div className={`text-6xl font-bold tracking-tight ${getThreatColor(telemetry?.threat_score || 0)}`}>
@@ -296,7 +241,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="bg-brand-card border border-brand-border rounded-2xl p-6 shadow-md flex-1 overflow-hidden flex flex-col">
+          <div className="bg-brand-card border border-brand-border rounded-2xl p-6 shadow-md flex-1 min-h-0 overflow-hidden flex flex-col">
             <div className="flex items-center gap-3 mb-6">
               <div className="p-2 bg-brand-emerald/10 rounded-lg">
                 <Activity className="text-brand-emerald" size={20} />

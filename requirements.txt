@@ -1,5 +1,5 @@
-fastapi
-uvicorn
-opencv-python
-mediapipe
-numpy
+fastapi>=0.110
+uvicorn[standard]>=0.29
+opencv-python>=4.9
+mediapipe>=0.10.14
+numpy>=1.26
