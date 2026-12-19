@@ -1,76 +1,70 @@
 # Face-detection
-A modern, intelligent Face Detection System built using advanced computer vision and AI techniques. This project detects human faces in real-time from images, videos, or live camera feeds with high accuracy and speed.
 
-# React + TypeScript + Vite
+A real-time face analytics system built with computer vision and AI. A FastAPI backend reads a live camera feed, runs MediaPipe Face Landmarker on each frame, and streams the annotated video plus telemetry to a React dashboard over a WebSocket.
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+## Features
 
-Currently, two official plugins are available:
+- Live face mesh tracking from a webcam
+- Head pose estimation (pitch, yaw, roll)
+- Estimated heart rate, stress, focus and anxiety indicators
+- Threat score and FPS telemetry
+- 3D face mesh overlay and live charts in the browser
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Tech stack
 
-## React Compiler
+- **Backend:** Python, FastAPI, Uvicorn, OpenCV, MediaPipe, NumPy
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS, Recharts, Three.js (react-three-fiber), Framer Motion
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Project structure
 
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```
+Face-detection/
+├── backend /          # FastAPI app and vision engine (folder name has a trailing space)
+├── frontend/          # React + Vite dashboard
+└── requirements.txt   # Python dependencies
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+## Getting started
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+### Prerequisites
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+- Python 3.9+
+- Node.js 18+
+- A working webcam
+- The MediaPipe `face_landmarker.task` model file, downloaded from the [MediaPipe Face Landmarker docs](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker#models). Place it in the same folder as `vision.py`. It is not included in this repository.
+
+### 1. Backend
+
+```bash
+pip install -r requirements.txt
 ```
+
+The FastAPI app is meant to run as `main:app`, with the engine imported from `vision.py` (`from vision import VisionEngine`). Put `main.py` and `vision.py` in the same folder, then start it from there:
+
+```bash
+uvicorn main:app --host 127.0.0.1 --port 8000
+```
+
+> **Known issue:** in the repository as it stands, the app code is stored at `backend /main.py/vision.py`, which is a file named `vision.py` inside a folder named `main.py`. Until the layout is fixed, copy the contents of that file to `main.py` next to `backend /vision.py` before running the command above.
+
+The API serves on `http://127.0.0.1:8000`:
+
+| Endpoint | Type | Description |
+| --- | --- | --- |
+| `/` | GET | Health check |
+| `/ws/video` | WebSocket | Streams the processed frame and telemetry |
+
+### 2. Frontend
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open the URL Vite prints (usually `http://localhost:5173`). The dashboard connects to `ws://127.0.0.1:8000/ws/video`, so start the backend first.
+
+## Troubleshooting
+
+- **Camera error in the dashboard:** the engine tries camera indexes 0, 1 and 2. Close other apps that are using the webcam.
+- **Model error:** check that `face_landmarker.task` is next to `vision.py`.
